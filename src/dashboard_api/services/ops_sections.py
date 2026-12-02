@@ -30,6 +30,7 @@ from dashboard_api.domain.rules import (
     area_of_table,
     cause_of,
     copilot_cost,
+    copilot_credits,
     cristal_cost,
     depths_of,
     failed_step,
@@ -452,7 +453,8 @@ def consumption(ctx: RequestContext, p: OpsSectionParams) -> ConsumptionSection:
     waste_retry = sum(retry_cost(t, cfg) for t in rows)
     waste = waste_fail + waste_retry
     pct = f"{round(100 * waste / spend) if spend else 0}%"
-    billed = sum(copilot_cost(t, cfg) for t in rows) / cfg.cost.copilot_message if cfg.cost.copilot_message else None
+    copilot_credits_used = sum(copilot_credits(t, cfg) for t in rows)
+    per_credit = cfg.cost.usd_per_copilot_credit
 
     def tool_steps(t: TurnFact) -> int:
         return len([s for s in t.cristal_tools.split("→") if s.strip()])
@@ -466,14 +468,8 @@ def consumption(ctx: RequestContext, p: OpsSectionParams) -> ConsumptionSection:
                 "Cristal and other agents or tools",
             ),
             with_note(
-                metric(
-                    "copilotBilledMessages",
-                    "count",
-                    "none",
-                    round(billed) if billed is not None else None,
-                    badge="Needs Copilot Studio billing",
-                ),
-                "Estimated Copilot Studio billing units",
+                metric("copilotCredits", "count", "none", round(copilot_credits_used)),
+                f"${copilot_credits_used * per_credit:.2f} at ${per_credit:g} a credit",
             ),
             with_note(
                 metric("cristalModelCalls", "decimal", "none", mean(t.llm_calls or 0.0 for t in ok_cristal)),

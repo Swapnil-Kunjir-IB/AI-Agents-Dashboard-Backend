@@ -109,7 +109,7 @@ def test_paging(client: TestClient) -> None:
             [
                 "copilotModelCalls",
                 "copilotToolCalls",
-                "copilotBilledMessages",
+                "copilotCredits",
                 "cristalModelCalls",
                 "cristalToolCalls",
                 "cristalTokens",

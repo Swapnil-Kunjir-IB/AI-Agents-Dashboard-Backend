@@ -3,7 +3,6 @@
   "thresholds": {
     "slowSeconds": 60,
     "endedAfterProblemSeconds": 90,
-    "regularDaysPerWeek": 2,
     "disruptionMinFailures": 3,
     "disruptionGapMinutes": 45,
     "slowQuerySeconds": 10,
@@ -20,13 +19,13 @@
     "tracesLinked": 0.98
   },
   "cost": {
-    "_comment": "USD. copilotMessage: one billed Copilot Studio message. copilotAgent: extra message when Copilot calls another agent. cristalPerMillionTokens: used only when the MLflow trace has no cost. hostPerDay: Cristal serving endpoint. sqlPerQuery: SQL warehouse per Cristal question.",
-    "copilotMessage": 0.012,
-    "copilotAgent": 0.01,
+    "_comment": "Rates used to work out cost incurred. Copilot: Copilot Credits per question at Copilot Studio's billing rates (generative answer 2, each agent action 5; https://learn.microsoft.com/en-us/microsoft-copilot-studio/requirements-messages-management) times usdPerCopilotCredit. Usage by Microsoft 365 Copilot licensed users is not charged per credit: set usdPerCopilotCredit to 0 if that applies. cristalPerMillionTokens: used only when the MLflow trace has no cost. hostPerDay: Cristal serving endpoint (USD). sqlPerQuery: SQL warehouse per Cristal question (USD).",
+    "usdPerCopilotCredit": 0.01,
+    "copilotCreditsPerAnswer": 2,
+    "copilotCreditsPerAction": 5,
     "cristalPerMillionTokens": 3.0,
     "hostPerDay": 0.06,
-    "sqlPerQuery": 0.003,
-    "monthlyBudget": 12
+    "sqlPerQuery": 0.003
   },
   "tools": {
     "_comment": "How Copilot tool names (copilot_turns.tool_names) are shown. First pattern (case-insensitive regex) that matches wins; unmatched tools are shown by their own name.",

@@ -105,7 +105,7 @@ def reliability(a: Ctx, p: Annotated[ByGranularity, Query()]) -> ApiResponse[Rel
 
 @router.get("/executive/cost")
 def cost(a: Ctx, p: Annotated[ByGranularity, Query()]) -> ApiResponse[CostSection]:
-    """Estimated spend and forecast.
+    """Cost incurred in the selected period.
 
     Args:
         a: Request context and meta.

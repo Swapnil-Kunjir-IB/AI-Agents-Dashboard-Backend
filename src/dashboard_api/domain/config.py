@@ -1,4 +1,4 @@
-"""Business rules read from ``config/dashboard.json``: thresholds, targets, estimated prices, labels."""
+"""Business rules read from ``config/dashboard.json``: thresholds, targets, prices, labels."""
 
 import json
 from pathlib import Path
@@ -14,11 +14,10 @@ class _Model(BaseModel):
 
 
 class Thresholds(_Model):
-    """Limits that decide which questions count as slow, regular and so on."""
+    """Limits that decide which questions count as slow, failing in a row and so on."""
 
     slow_seconds: float = 60
     ended_after_problem_seconds: float = 90
-    regular_days_per_week: float = 2
     disruption_min_failures: int = 3
     disruption_gap_minutes: float = 45
     slow_query_seconds: float = 10
@@ -39,14 +38,14 @@ class Targets(_Model):
 
 
 class CostRates(_Model):
-    """Estimated prices in USD (see the file for what each one covers)."""
+    """Prices in USD used to work out cost incurred (see the file for what each one covers)."""
 
-    copilot_message: float = 0.012
-    copilot_agent: float = 0.01
+    usd_per_copilot_credit: float = 0.01
+    copilot_credits_per_answer: float = 2  # generative answer
+    copilot_credits_per_action: float = 5  # agent action (each tool or agent call, Cristal included)
     cristal_per_million_tokens: float = 3.0
     host_per_day: float = 0.06
     sql_per_query: float = 0.003
-    monthly_budget: float = 12
 
 
 class ToolPattern(_Model):

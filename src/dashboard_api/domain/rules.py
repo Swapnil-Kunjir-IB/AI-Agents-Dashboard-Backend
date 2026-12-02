@@ -262,21 +262,36 @@ def short_table_name(table: str) -> str:
     return last[:1].upper() + last[1:] if last else table
 
 
-# ---------- cost (estimates; prices in config/dashboard.json) ----------
+# ---------- cost incurred (rates in config/dashboard.json) ----------
 
 
-def copilot_cost(t: TurnFact, cfg: DashboardConfig) -> float:
-    """Estimated Copilot cost of one question: one billed message, plus one more when another agent was called.
+def copilot_credits(t: TurnFact, cfg: DashboardConfig) -> float:
+    """Copilot Credits one question uses, at Copilot Studio's billing rates.
+
+    One generative answer, plus one agent action for every tool or agent Copilot called (Cristal included).
+    Rates: https://learn.microsoft.com/en-us/microsoft-copilot-studio/requirements-messages-management
 
     Args:
         t: The question.
-        cfg: Business rules (prices).
+        cfg: Business rules (credit rates).
+
+    Returns:
+        Credits.
+    """
+    return cfg.cost.copilot_credits_per_answer + cfg.cost.copilot_credits_per_action * t.copilot_tool_calls
+
+
+def copilot_cost(t: TurnFact, cfg: DashboardConfig) -> float:
+    """Copilot cost of one question: its Copilot Credits times the price of a credit.
+
+    Args:
+        t: The question.
+        cfg: Business rules (credit rates and price).
 
     Returns:
         USD.
     """
-    other_agent = not t.uses_cristal and t.copilot_tool_calls > 0
-    return cfg.cost.copilot_message + (cfg.cost.copilot_agent if other_agent else 0.0)
+    return copilot_credits(t, cfg) * cfg.cost.usd_per_copilot_credit
 
 
 def cristal_model_cost(t: TurnFact, cfg: DashboardConfig) -> float:
@@ -323,7 +338,7 @@ def question_cost(t: TurnFact, cfg: DashboardConfig) -> float:
 
 
 def spend_of(turns: Iterable[TurnFact], days: int, cfg: DashboardConfig) -> float:
-    """Total estimated spend: every question plus the Cristal endpoint for each day.
+    """Total cost incurred: every question plus the Cristal endpoint for each day.
 
     Args:
         turns: Questions in the period.
@@ -337,7 +352,7 @@ def spend_of(turns: Iterable[TurnFact], days: int, cfg: DashboardConfig) -> floa
 
 
 def retry_cost(t: TurnFact, cfg: DashboardConfig) -> float:
-    """Estimated cost of Cristal's retries: its model cost in proportion to the tool steps that failed.
+    """Cost of Cristal's retries: its model cost in proportion to the tool steps that failed.
 
     Args:
         t: The question.

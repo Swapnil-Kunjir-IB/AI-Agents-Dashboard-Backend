@@ -2,7 +2,12 @@
 
 from fastapi.testclient import TestClient
 
+from dashboard_api.domain.config import load_dashboard_config
+from dashboard_api.domain.facts import TurnFact
+from dashboard_api.domain.rules import copilot_cost, copilot_credits
+from dashboard_api.settings import Settings
 from tests.conftest import Q
+from tests.fake_data import build
 
 
 def get(client: TestClient, path: str, **params: str) -> dict:
@@ -30,18 +35,44 @@ def test_summary_tiles(client: TestClient) -> None:
     quality = data["tiles"][1]
     assert quality["status"] == "unavailable" and quality["value"] is None
     cost = data["tiles"][4]
-    assert cost["spentSoFar"] > 0 and cost["value"] >= cost["spentSoFar"]
+    # Cost incurred in the period: no target, no forecast, no budget.
+    assert cost["status"] == "none" and cost["target"] is None and cost["value"] > 0
+    assert abs(cost["value"] - data["headline"]["spend"]) < 1e-9
+    assert "spentSoFar" not in cost
     assert set(data["headline"]) == {"answered", "questions", "people", "usedCompanyData", "spend"}
     assert data["headline"]["usedCompanyData"] == 80
+    # Adoption card = monthly active users (MAU).
+    adoption = data["tiles"][0]
+    mau = {m["key"]: m for m in get(client, "/executive/adoption")["metrics"]}["mau"]["value"]
+    assert adoption["value"] == mau and adoption["status"] in {"growing", "slowing"}
+
+
+def test_summary_changes_and_problems(client: TestClient) -> None:
+    data = get(client, "/executive/summary")
+    assert keys(data["changes"]) == [
+        "newUsers",
+        "dau",
+        "stickiness",
+        "questions",
+        "conversations",
+        "slowShare",
+        "failed",
+        "endedAfterProblem",
+        "costPerQuestion",
+    ]
+    problems = data["problems"]
+    assert problems["failed"] == 9 and problems["topCause"]
+    assert "disruptions" not in problems and problems["counted"] == 120 - problems["denied"]
+    assert problems["slowSeconds"] == 60 and problems["slow"] >= 0
+    assert problems["flagged"] is None  # quality checks and feedback not connected yet
 
 
 def test_adoption(client: TestClient) -> None:
     data = get(client, "/executive/adoption", granularity="week", count="questions")
     assert keys(data["metrics"]) == [
-        "activeUsers",
-        "regularUsers",
-        "regularShare",
-        "returningShare",
+        "dau",
+        "mau",
+        "stickiness",
         "newUsers",
         "conversations",
         "questions",
@@ -52,6 +83,9 @@ def test_adoption(client: TestClient) -> None:
     assert data["useOverTime"]["points"][0]["from"] == "2026-11-01"
     assert data["tools"][0]["label"] == "Cristal (company data)"
     assert {a["label"] for a in data["dataAreas"]} <= {"Orders", "Customers", "Nations"}
+    m = {x["key"]: x["value"] for x in data["metrics"]}
+    assert 0 < m["dau"] <= m["mau"]
+    assert abs(m["stickiness"] - m["dau"] / m["mau"]) < 1e-9
 
 
 def test_quality_is_marked_unavailable(client: TestClient) -> None:
@@ -86,15 +120,20 @@ def test_reliability(client: TestClient) -> None:
     points = data["answeredVsFailed"]["points"]
     assert len(points) == 30
     assert sum(p["values"]["failed"] for p in points) == m["failed"]["value"]
+    # Failed questions shown as N / M; outages and disruptions are not Executive figures.
+    assert m["failed"]["text"] == f"{int(m['failed']['value'])} / {120 - int(m['accessDenied']['value'])}"
+    assert "outageDays" not in m and "disruptions" not in m
 
 
 def test_cost(client: TestClient) -> None:
     data = get(client, "/executive/cost")
-    assert data["month"]["month"] == "2026-11-01" and data["month"]["daysInMonth"] == 30
-    assert len(data["month"]["daily"]) == 30
+    assert "month" not in data  # no month-to-date forecast or budget any more
     assert [b["label"] for b in data["byService"]] == ["Copilot (Copilot Studio)", "Cristal (Databricks)"]
     spend = {m["key"]: m for m in data["metrics"]}["periodSpend"]["value"]
     assert abs(spend - sum(b["value"] for b in data["byService"])) < 1e-9
+    points = data["costIncurred"]["points"]
+    assert len(points) == 30
+    assert abs(sum(p["values"]["cost"] for p in points) - spend) < 1e-3
 
 
 def test_filters_reach_the_query(client: TestClient) -> None:
@@ -117,3 +156,16 @@ def test_one_read_per_data_version(client: TestClient, warehouse) -> None:
     assert names.count("turns") == 1
     assert names.count("spans") == 1
     assert names.count("freshness") == 1
+
+
+def test_copilot_cost_from_credits(client: TestClient, settings: Settings) -> None:
+    cfg = load_dashboard_config(settings.config_dir)
+    turns, _ = build()
+    # Generative answer 2 credits + 5 per agent action, $0.01 a credit.
+    for row in turns[:10]:
+        t = TurnFact.from_row(row)
+        assert copilot_credits(t, cfg) == 2 + 5 * t.copilot_tool_calls
+        assert abs(copilot_cost(t, cfg) - copilot_credits(t, cfg) * 0.01) < 1e-12
+    split = {m["key"]: m for m in get(client, "/executive/cost")["metrics"]}["cristalShare"]
+    c = round(100 * split["value"])
+    assert split["text"] == f"{c}% / {100 - c}%"

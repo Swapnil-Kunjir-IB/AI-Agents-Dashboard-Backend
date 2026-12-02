@@ -1,6 +1,5 @@
 """Executive summary figures: overview counts, the five areas, and each area's detail."""
 
-import calendar
 from collections import defaultdict
 from datetime import date, timedelta
 
@@ -33,7 +32,7 @@ from dashboard_api.domain.rules import (
     spend_of,
     tool_of,
 )
-from dashboard_api.schemas.common import BreakdownItem, Overview, OverviewCounts, TimeSeries
+from dashboard_api.schemas.common import BreakdownItem, Metric, Overview, OverviewCounts, TimeSeries
 from dashboard_api.schemas.executive import (
     AdoptionParams,
     AdoptionSection,
@@ -44,12 +43,11 @@ from dashboard_api.schemas.executive import (
     ExperienceSection,
     GlanceTile,
     Headline,
-    MonthSpend,
     QualitySection,
     QualityTargets,
     ReliabilitySection,
+    SummaryProblems,
 )
-from dashboard_api.services.disruptions import disruptions_in
 from dashboard_api.services.store import RequestContext
 
 #: Shown wherever a figure needs the automatic quality checks (MLflow assessments), not joined yet.
@@ -64,10 +62,69 @@ WAIT_BANDS: list[tuple[str, float, float]] = [
     ("Over 1.5 min", 90, 1e9),
 ]
 CRISTAL_CAUSES = {Cause.CRISTAL, Cause.DOWN, Cause.TIMEOUT}
-DAYS_PER_WEEK = 7
 
+
+MAU_DAYS = 30
 
 # ---------- shared measures ----------
+
+
+def daily_active(w: Window) -> float | None:
+    """DAU: average number of people per day across the window (days without use count as 0).
+
+    Args:
+        w: The window.
+
+    Returns:
+        People per day, or None for an empty window.
+    """
+    if not w.days:
+        return None
+    by_day: dict[date, set[str]] = defaultdict(set)
+    for t in w.rows:
+        by_day[t.start.date()].add(t.person)
+    return sum(len(v) for v in by_day.values()) / w.days
+
+
+def monthly_active(ctx: RequestContext, end: date) -> int:
+    """MAU: people who used it at least once in the 30 days up to ``end``.
+
+    Args:
+        ctx: Request context (global filters apply).
+        end: Last day.
+
+    Returns:
+        Number of people.
+    """
+    return len(people(ctx.rows(end - timedelta(days=MAU_DAYS - 1), end)))
+
+
+def stickiness(ctx: RequestContext, w: Window) -> float | None:
+    """DAU / MAU for a window: how much of the monthly user base uses it on a typical day.
+
+    Args:
+        ctx: Request context.
+        w: The window (MAU is taken at its last day).
+
+    Returns:
+        Share, or None without users.
+    """
+    dau = daily_active(w)
+    return None if dau is None else share(dau, monthly_active(ctx, w.end))
+
+
+def new_users(ctx: RequestContext, w: Window) -> int:
+    """People whose first ever question falls in the window.
+
+    Args:
+        ctx: Request context.
+        w: The window.
+
+    Returns:
+        Number of people.
+    """
+    first = ctx.store.first_seen(ctx.version) if ctx.available else {}
+    return sum(1 for x in people(w.rows) if (f := first.get(x)) is not None and w.start <= f.date() <= w.end)
 
 
 def answered_share(rows: list[TurnFact]) -> float | None:
@@ -101,25 +158,6 @@ def counts_of(rows: list[TurnFact]) -> OverviewCounts:
     )
 
 
-def regular_users(w: Window, cfg: DashboardConfig) -> int | None:
-    """People who used it on at least N days a week on average (needs a week of data).
-
-    Args:
-        w: Window.
-        cfg: Business rules.
-
-    Returns:
-        The count, or None for windows under 7 days.
-    """
-    if w.days < DAYS_PER_WEEK:
-        return None
-    days: dict[str, set[date]] = defaultdict(set)
-    for t in w.rows:
-        days[t.person].add(t.start.date())
-    weeks = max(1.0, w.days / DAYS_PER_WEEK)
-    return sum(1 for d in days.values() if len(d) / weeks >= cfg.thresholds.regular_days_per_week)
-
-
 def ended_after_problem(rows: list[TurnFact], cfg: DashboardConfig) -> int:
     """Conversations whose last question in the window failed or was very slow.
 
@@ -147,32 +185,6 @@ def status(good: bool, watch: bool) -> str:
         The status key.
     """
     return "on_track" if good else "watch" if watch else "attention"
-
-
-class MonthTotals:
-    """This calendar month's spend per day and the forecast, for the month containing the window's last day."""
-
-    def __init__(self, ctx: RequestContext) -> None:
-        """Compute the month.
-
-        Args:
-            ctx: Request context.
-        """
-        through = ctx.query.date_to
-        self.first = through.replace(day=1)
-        self.through = through
-        self.days_in_month = calendar.monthrange(through.year, through.month)[1]
-        rows = ctx.rows(self.first, through)
-        by_day: dict[date, list[TurnFact]] = defaultdict(list)
-        for t in rows:
-            by_day[t.start.date()].append(t)
-        self.daily = [
-            spend_of(by_day.get(self.first + timedelta(days=i), []), 1, ctx.cfg)
-            for i in range((through - self.first).days + 1)
-        ]
-        self.forecast_daily = mean(self.daily[-7:]) or 0.0
-        self.spent = sum(self.daily)
-        self.forecast = self.spent + self.forecast_daily * (self.days_in_month - through.day)
 
 
 # ---------- endpoints ----------
@@ -203,11 +215,11 @@ def summary(ctx: RequestContext) -> ExecSummary:
     cfg, cur, prev = ctx.cfg, ctx.cur, ctx.prev
     tg = cfg.targets
     rows = cur.rows
-    users, prev_users = len(people(rows)), (len(people(prev.rows)) if prev and prev.rows else None)
+    users = monthly_active(ctx, cur.end)
+    prev_users = monthly_active(ctx, prev.end) if prev and prev.rows else None
     wait = mean(t.wait_s for t in rows)
     prev_wait = mean(t.wait_s for t in prev.rows) if prev else None
     succ = answered_share(rows)
-    month = MonthTotals(ctx)
     tiles = [
         GlanceTile(
             section="adoption",
@@ -239,21 +251,78 @@ def summary(ctx: RequestContext) -> ExecSummary:
         GlanceTile(
             section="cost",
             unit="usd",
-            value=month.forecast,
-            previous=None,
-            target=cfg.cost.monthly_budget,
-            spent_so_far=month.spent,
-            status=status(month.forecast <= cfg.cost.monthly_budget, month.forecast <= cfg.cost.monthly_budget * 1.1),
+            value=spend_of(rows, cur.days, cfg),
+            previous=spend_of(prev.rows, prev.days, cfg) if prev else None,
+            target=None,
+            status="none",  # cost incurred has no target to judge against
         ),
     ]
     headline = Headline(
         answered=sum(1 for t in rows if is_answered(t)),
         questions=len(rows),
-        people=users,
+        people=len(people(rows)),
         used_company_data=sum(1 for t in rows if t.uses_cristal),
         spend=spend_of(rows, cur.days, cfg),
     )
-    return ExecSummary(tiles=tiles, headline=headline)
+    return ExecSummary(tiles=tiles, headline=headline, changes=_changes(ctx), problems=_problems(ctx))
+
+
+def _changes(ctx: RequestContext) -> list[Metric]:
+    """Figures other than the five tiles, current and previous, for Going well / Needs attention.
+
+    Args:
+        ctx: Request context.
+
+    Returns:
+        Metrics (keys as in the area sections).
+    """
+    cfg, cur, prev = ctx.cfg, ctx.cur, ctx.prev
+    slow = cfg.thresholds.slow_seconds
+
+    def failed_n(w: Window) -> int:
+        return sum(1 for t in w.rows if is_failed(t))
+
+    def spend(w: Window) -> float:
+        return spend_of(w.rows, w.days, cfg)
+
+    return [
+        metric("newUsers", "count", "up", *both(cur, prev, lambda w: new_users(ctx, w))),
+        metric("dau", "decimal", "up", *both(cur, prev, daily_active)),
+        metric("stickiness", "pct", "up", *both(cur, prev, lambda w: stickiness(ctx, w))),
+        metric("questions", "count", "up", *both(cur, prev, lambda w: len(w.rows)), scalable=True),
+        metric("conversations", "count", "up", *both(cur, prev, lambda w: len({t.conversation_id for t in w.rows}))),
+        metric(
+            "slowShare",
+            "pct",
+            "down",
+            *both(cur, prev, lambda w: share(sum(1 for t in w.rows if t.wait_s > slow), len(w.rows))),
+        ),
+        metric("failed", "count", "down", *both(cur, prev, failed_n), scalable=True),
+        metric("endedAfterProblem", "count", "down", *both(cur, prev, lambda w: ended_after_problem(w.rows, cfg))),
+        metric("costPerQuestion", "usd", "down", *both(cur, prev, lambda w: share(spend(w), len(w.rows)))),
+    ]
+
+
+def _problems(ctx: RequestContext) -> SummaryProblems:
+    """Concrete problems in the selected period.
+
+    Args:
+        ctx: Request context.
+
+    Returns:
+        Counts, and the most common failure cause.
+    """
+    rows, slow = ctx.cur.rows, ctx.cfg.thresholds.slow_seconds
+    causes = breakdown(cause_of(t) for t in rows if is_failed(t))
+    return SummaryProblems(
+        failed=sum(1 for t in rows if is_failed(t)),
+        counted=sum(1 for t in rows if not is_denied(t)),
+        top_cause=causes[0].label if causes else None,
+        slow=sum(1 for t in rows if t.wait_s > slow),
+        slow_seconds=slow,
+        denied=sum(1 for t in rows if is_denied(t)),
+        flagged=None,  # quality checks and feedback are not connected yet
+    )
 
 
 def adoption(ctx: RequestContext, p: AdoptionParams) -> AdoptionSection:
@@ -267,22 +336,6 @@ def adoption(ctx: RequestContext, p: AdoptionParams) -> AdoptionSection:
         The section.
     """
     cfg, cur, prev = ctx.cfg, ctx.cur, ctx.prev
-    first = ctx.store.first_seen(ctx.version) if ctx.available else {}
-
-    def new_users(w: Window) -> int:
-        return sum(1 for x in people(w.rows) if (f := first.get(x)) is not None and w.start <= f.date() <= w.end)
-
-    def returning(w: Window) -> float | None:
-        days: dict[str, set[date]] = defaultdict(set)
-        for t in w.rows:
-            days[t.person].add(t.start.date())
-        return share(sum(1 for d in days.values() if len(d) > 1), len(days))
-
-    def regular_share(w: Window) -> float | None:
-        r = regular_users(w, cfg)
-        return None if r is None else share(r, len(people(w.rows)))
-
-    short = {"unavailable_reason": "Needs at least 7 days of data"} if cur.days < DAYS_PER_WEEK else {}
 
     def count(rows: list[TurnFact]) -> int:
         if p.count == "users":
@@ -291,13 +344,10 @@ def adoption(ctx: RequestContext, p: AdoptionParams) -> AdoptionSection:
 
     return AdoptionSection(
         metrics=[
-            metric("activeUsers", "count", "up", *both(cur, prev, lambda w: len(people(w.rows)))),
-            metric(
-                "regularUsers", "count", "up", *both(cur, prev, lambda w: regular_users(w, cfg)), scalable=True, **short
-            ),
-            metric("regularShare", "pct", "up", *both(cur, prev, regular_share), **short),
-            metric("returningShare", "pct", "up", *both(cur, prev, returning)),
-            metric("newUsers", "count", "up", *both(cur, prev, new_users)),
+            metric("dau", "decimal", "up", *both(cur, prev, daily_active)),
+            metric("mau", "count", "up", *both(cur, prev, lambda w: monthly_active(ctx, w.end))),
+            metric("stickiness", "pct", "up", *both(cur, prev, lambda w: stickiness(ctx, w))),
+            metric("newUsers", "count", "up", *both(cur, prev, lambda w: new_users(ctx, w))),
             metric(
                 "conversations",
                 "count",
@@ -401,13 +451,21 @@ def reliability(ctx: RequestContext, p: ByGranularity) -> ReliabilitySection:
     def failed(w: Window) -> list[TurnFact]:
         return [t for t in w.rows if is_failed(t)]
 
-    disrupt = disruptions_in(ctx, cur.rows)
-    prev_disrupt = len(disruptions_in(ctx, prev.rows)) if prev and prev.rows else None
-    recovery = mean(d.minutes for d in disrupt)
+    def counted(w: Window) -> int:
+        return sum(1 for t in w.rows if not is_denied(t))
+
     return ReliabilitySection(
         metrics=[
             metric("answeredShare", "pct", "up", *both(cur, prev, lambda w: answered_share(w.rows))),
-            metric("failed", "count", "down", *both(cur, prev, lambda w: len(failed(w))), scalable=True),
+            metric(
+                "failed",
+                "count",
+                "down",
+                *both(cur, prev, lambda w: len(failed(w))),
+                scalable=True,
+                # Shown as "failed / counted"; blocked access is left out, as in the answered share.
+                text=f"{len(failed(cur))} / {counted(cur)}",
+            ),
             metric(
                 "endedAfterProblem",
                 "count",
@@ -417,26 +475,11 @@ def reliability(ctx: RequestContext, p: ByGranularity) -> ReliabilitySection:
             ),
             metric("peopleAffected", "count", "down", *both(cur, prev, lambda w: len(people(failed(w))))),
             metric(
-                "outageDays",
-                "count",
-                "down",
-                *both(cur, prev, lambda w: len({t.start.date() for t in failed(w) if cause_of(t) == Cause.DOWN})),
-                scalable=True,
-            ),
-            metric(
                 "accessDenied",
                 "count",
                 "down",
                 *both(cur, prev, lambda w: sum(1 for t in w.rows if is_denied(t))),
                 scalable=True,
-            ),
-            metric(
-                "disruptions",
-                "count",
-                "down",
-                len(disrupt),
-                prev_disrupt,
-                note=f"Average recovery up to {round(recovery)} min" if recovery is not None else "None in this period",
             ),
             metric(
                 "cristalFailures",
@@ -458,8 +501,23 @@ def reliability(ctx: RequestContext, p: ByGranularity) -> ReliabilitySection:
     )
 
 
+def _split(cristal: float | None) -> str | None:
+    """Cost split as text, Cristal first then Copilot, e.g. "65% / 35%".
+
+    Args:
+        cristal: Cristal's share (0-1), or None without cost.
+
+    Returns:
+        The text, or None.
+    """
+    if cristal is None:
+        return None
+    c = round(100 * cristal)
+    return f"{c}% / {100 - c}%"
+
+
 def cost(ctx: RequestContext, p: ByGranularity) -> CostSection:
-    """Estimated spend, cost per question and the month's forecast.
+    """Cost incurred in the selected period: totals, cost per question and by service.
 
     Args:
         ctx: Request context.
@@ -479,7 +537,6 @@ def cost(ctx: RequestContext, p: ByGranularity) -> CostSection:
     def wasted(w: Window) -> float:
         return sum(question_cost(t, cfg) for t in w.rows if is_failed(t)) + sum(retry_cost(t, cfg) for t in w.rows)
 
-    month = MonthTotals(ctx)
     rows = cur.rows
     copilot = sum(copilot_cost(t, cfg) for t in rows)
     model = sum(cristal_model_cost(t, cfg) for t in rows)
@@ -493,17 +550,20 @@ def cost(ctx: RequestContext, p: ByGranularity) -> CostSection:
         metrics=[
             metric("costPerQuestion", "usd", "down", *both(cur, prev, lambda w: share(spend(w), len(w.rows)))),
             metric("costPerUser", "usd", "none", *both(cur, prev, lambda w: share(spend(w), len(people(w.rows))))),
-            metric("cristalShare", "pct", "none", *both(cur, prev, lambda w: share(cristal_total(w), spend(w)))),
+            metric(
+                "cristalShare",
+                "pct",
+                "none",
+                *both(cur, prev, lambda w: share(cristal_total(w), spend(w))),
+                text=_split(share(cristal_total(cur), spend(cur))),
+            ),
             metric("wastedSpend", "usd", "down", *both(cur, prev, wasted), note="Failed questions and retries"),
             metric("periodSpend", "usd", "none", *both(cur, prev, spend), scalable=True),
         ],
-        month=MonthSpend(
-            month=month.first,
-            days_in_month=month.days_in_month,
-            through_day=month.through.day,
-            daily=[round(v, 4) for v in month.daily],
-            forecast_daily=month.forecast_daily,
-            budget=cfg.cost.monthly_budget,
+        cost_incurred=series(
+            cur,
+            p.granularity,
+            lambda rows, b: {"cost": round(spend_of(rows, (b[1] - b[0]).days + 1, cfg), 4)},
         ),
         by_service=[
             BreakdownItem(label="Copilot (Copilot Studio)", value=copilot),

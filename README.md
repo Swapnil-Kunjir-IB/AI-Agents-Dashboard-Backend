@@ -42,7 +42,7 @@ uv run pytest                # tests
 
 ```
 config/                 non-secret configuration, tracked in git
-  dashboard.json        thresholds, targets, ESTIMATED prices, tool labels, table → business area names, Cristal's schemas
+  dashboard.json        thresholds, targets, cost rates, tool labels, table → business area names, Cristal's schemas
   releases.json         agent versions (chart markers, Release history)
   assistants.json       options for the Assistant filter
 .env.example            template for .env, which holds secrets and environment values (git-ignored)
@@ -83,6 +83,12 @@ The backend reads one row per question for the requested window (and the steps o
 computes every figure in Python with the rules in `domain/rules.py`. At current volumes this is fast and keeps every
 formula in one readable place; heavy aggregations can move into SQL or summary tables when volumes grow.
 
+- **DAU** (daily active users) = average number of people per day across the selected days (days without use count as
+  0). **MAU** (monthly active users) = people who used it in the 30 days up to the period's last day (the Adoption
+  card shows MAU). **Stickiness** = DAU / MAU.
+- **Summary › Going well / Needs attention** come from `/executive/summary`: `changes` (other figures with their previous
+  values; the frontend splits them by `better`) and `problems` (failed questions out of those counted and their top
+  cause, slow answers, blocked access). Disruptions and outage days are Operations figures, not Executive ones. The five cards already show their own targets and changes.
 - **Answered** = Copilot reported success and, if Cristal was called, its trace didn't end in `ERROR`.
 - **Failure cause** (first that matches, from the error text of every failed step): blocked access → timeout → service
   down (5xx) → Cristal called but no trace → Cristal error → Copilot error. Blocked access isn't counted as a failure.
@@ -90,8 +96,13 @@ formula in one readable place; heavy aggregations can move into SQL or summary t
 - **Data area** = first table after FROM/JOIN in Cristal's SQL, named with `dashboard.json › dataAreas` (keys can be bare
   table names). Tables not listed show their own name without catalog and schema (`line_item` → "Line item"); the
   full `catalog.schema.table` stays in tooltips (`detail`) and in Source data freshness (`fullName`).
-- **Cost** is an estimate: Cristal model cost from the MLflow trace when recorded (else tokens × price), plus per-question
-  Copilot and SQL prices and the endpoint per day, all from `dashboard.json › cost`. Replace the placeholder prices.
+- **Cost incurred** = cost of the questions in the selected period only (no forecast, projection or budget anywhere):
+  **Copilot** = Copilot Credits × `usdPerCopilotCredit` ($0.01): each question uses one generative answer (2 credits) plus
+  one agent action (5 credits) per tool or agent Copilot called, Cristal included, per Copilot Studio's billing rates
+  (https://learn.microsoft.com/en-us/microsoft-copilot-studio/requirements-messages-management). Usage by Microsoft 365
+  Copilot licensed users isn't charged per credit; set the price to 0 if that applies. **Cristal** = model cost from the
+  MLflow trace when recorded (else tokens × rate), plus the SQL rate per question and the endpoint per day. All rates
+  are in `dashboard.json › cost`; the Databricks ones are placeholders until real rates are filled in.
 - **Fixed on retry** = an answered Cristal question with at least one failed tool step. **Throttled** = a step error
   mentioning 429 / rate limit.
 - **Time split**: Cristal = its trace duration; handoff = the Copilot call to Cristal minus that; other agents = Copilot's

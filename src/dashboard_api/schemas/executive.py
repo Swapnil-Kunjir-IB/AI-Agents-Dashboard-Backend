@@ -1,6 +1,6 @@
 """Response shapes for ``/api/v1/executive/*`` (frontend: models/executive.ts)."""
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from dashboard_api.schemas.common import BreakdownItem, CamelModel, Granularity, Metric, MetricUnit, TimeSeries
 
 ExecSectionId = Literal["adoption", "quality", "experience", "reliability", "cost"]
-GlanceStatus = Literal["on_track", "watch", "attention", "growing", "slowing", "unavailable"]
+GlanceStatus = Literal["on_track", "watch", "attention", "growing", "slowing", "unavailable", "none"]
 
 
 class GlanceTile(CamelModel):
@@ -19,9 +19,9 @@ class GlanceTile(CamelModel):
         value: Headline figure.
         previous: Comparison figure.
         unit: Unit of the figure.
-        status: Judged against the target (``unavailable`` when the data source isn't connected).
+        status: Judged against the target (``unavailable`` when the data source isn't connected, ``none`` when
+            the area has no target, like cost incurred).
         target: Target in the same unit, if any.
-        spent_so_far: Cost only: spent so far this month.
     """
 
     section: ExecSectionId
@@ -30,7 +30,6 @@ class GlanceTile(CamelModel):
     unit: MetricUnit
     status: GlanceStatus
     target: float | None
-    spent_so_far: float | None = None
 
 
 class Headline(CamelModel):
@@ -43,11 +42,39 @@ class Headline(CamelModel):
     spend: float
 
 
+class SummaryProblems(CamelModel):
+    """Concrete problems in the period, for Needs attention.
+
+    Attributes:
+        failed: Failed questions.
+        counted: Questions the failure share is out of (blocked access left out).
+        top_cause: Most common failure cause, if any failed.
+        slow: Answers slower than the slow threshold.
+        slow_seconds: The slow threshold.
+        denied: Requests blocked for missing access rights.
+        flagged: Answers flagged by quality checks or a thumbs-down (None until those sources are connected).
+    """
+
+    failed: int
+    counted: int
+    top_cause: str | None
+    slow: int
+    slow_seconds: float
+    denied: int
+    flagged: int | None
+
+
 class ExecSummary(CamelModel):
-    """``GET /executive/summary``."""
+    """``GET /executive/summary``.
+
+    ``changes`` holds figures other than the five tiles, with their previous values, for Going well / Needs attention;
+    the frontend decides which improved (``better``) and which got worse.
+    """
 
     tiles: list[GlanceTile]
     headline: Headline
+    changes: list[Metric]
+    problems: SummaryProblems
 
 
 class AdoptionSection(CamelModel):
@@ -104,31 +131,11 @@ class ReliabilitySection(CamelModel):
     causes: list[BreakdownItem]
 
 
-class MonthSpend(CamelModel):
-    """This calendar month's spend, for the spend chart.
-
-    Attributes:
-        month: First day of the month.
-        days_in_month: Days in the month.
-        through_day: Day of month the actuals run to.
-        daily: Spend per day, index 0 = day 1.
-        forecast_daily: Recent average daily spend used for the forecast.
-        budget: Monthly budget.
-    """
-
-    month: date
-    days_in_month: int
-    through_day: int
-    daily: list[float]
-    forecast_daily: float
-    budget: float
-
-
 class CostSection(CamelModel):
-    """``GET /executive/cost``."""
+    """``GET /executive/cost``: cost incurred in the selected period (no forecast or budget)."""
 
     metrics: list[Metric]
-    month: MonthSpend
+    cost_incurred: TimeSeries  # values.cost per day or week
     by_service: list[BreakdownItem]
     cost_per_question: TimeSeries
 

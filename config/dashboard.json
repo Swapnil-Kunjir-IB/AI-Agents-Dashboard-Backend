@@ -1,0 +1,63 @@
+{
+  "_comment": "Business rules for the dashboard. Prices are ESTIMATES used for the cost figures; replace them with your contract rates. Everything here is non-secret.",
+  "thresholds": {
+    "slowSeconds": 60,
+    "endedAfterProblemSeconds": 90,
+    "regularDaysPerWeek": 2,
+    "disruptionMinFailures": 3,
+    "disruptionGapMinutes": 45,
+    "slowQuerySeconds": 10,
+    "staleTableHours": 24,
+    "expensivePercentile": 0.9
+  },
+  "targets": {
+    "trustScore": 0.85,
+    "trustWatchBelow": 0.75,
+    "avgWaitSeconds": 45,
+    "avgWaitWatchSeconds": 60,
+    "answeredShare": 0.98,
+    "answeredShareWatch": 0.9,
+    "tracesLinked": 0.98
+  },
+  "cost": {
+    "_comment": "USD. copilotMessage: one billed Copilot Studio message. copilotAgent: extra message when Copilot calls another agent. cristalPerMillionTokens: used only when the MLflow trace has no cost. hostPerDay: Cristal serving endpoint. sqlPerQuery: SQL warehouse per Cristal question.",
+    "copilotMessage": 0.012,
+    "copilotAgent": 0.01,
+    "cristalPerMillionTokens": 3.0,
+    "hostPerDay": 0.06,
+    "sqlPerQuery": 0.003,
+    "monthlyBudget": 12
+  },
+  "tools": {
+    "_comment": "How Copilot tool names (copilot_turns.tool_names) are shown. First pattern (case-insensitive regex) that matches wins; unmatched tools are shown by their own name.",
+    "cristal": "Cristal (company data)",
+    "noTool": "No tool (Copilot answered directly)",
+    "patterns": [
+      {
+        "pattern": "work ?iq",
+        "label": "Work IQ"
+      },
+      {
+        "pattern": "power ?point|pptx",
+        "label": "PowerPoint agent"
+      },
+      {
+        "pattern": "\\bword\\b|docx",
+        "label": "Word agent"
+      }
+    ]
+  },
+  "dataAreas": {
+    "_comment": "Business name for each table Cristal queries. Keys are lower-case table names, either bare (orders) or qualified (catalog.schema.table). Tables not listed are shown by their own name without catalog and schema.",
+    "orders": "Orders",
+    "customer": "Customers",
+    "lineitem": "Line items",
+    "nation": "Nations"
+  },
+  "dataSchemas": {
+    "_comment": "Schemas (catalog.schema) whose tables Cristal can query, for Source data freshness. Empty = section shows 'not configured'.",
+    "schemas": [
+      "smbc_llm_ops.t2s_demo"
+    ]
+  }
+}

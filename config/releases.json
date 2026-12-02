@@ -1,0 +1,4 @@
+{
+  "_comment": "Agent versions shown as markers on charts and in Release history. Add one entry per version when it goes live: agent ('Cristal' or 'Copilot agent'), ver, liveFrom (first UTC day it answered questions, YYYY-MM-DD), note (shown on screen). Empty until the real release dates are confirmed.",
+  "releases": []
+}

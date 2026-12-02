@@ -1,0 +1,13 @@
+{
+  "recommendations": [
+    "ms-python.python",
+    "ms-python.vscode-pylance",
+    "charliermarsh.ruff",
+    "ms-python.pylint",
+    "eamodio.gitlens",
+    "sonarsource.sonarlint-vscode",
+    "mikestead.dotenv",
+    "aaron-bond.better-comments",
+    "oderwat.indent-rainbow"
+  ]
+}

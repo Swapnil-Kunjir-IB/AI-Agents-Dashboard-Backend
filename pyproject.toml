@@ -1,0 +1,79 @@
+[project]
+name = "ai-agents-dashboard-backend"
+version = "0.1.0"
+description = "FastAPI backend for the AI Agents Performance Overview dashboard, reading Copilot and Cristal traces from Unity Catalog."
+readme = "README.md"
+requires-python = ">=3.12"
+# Every runtime dependency is explained in README.md › Dependencies.
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.32",
+    "pydantic-settings>=2.6",
+    "databricks-sql-connector>=4.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.8",
+    "pylint>=3.3",
+    "pytest>=8.3",
+    "httpx>=0.28",
+    "bandit>=1.8",
+    "pip-audit>=2.7",
+    "vulture>=2.13",
+    "pre-commit>=4.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dashboard_api"]
+
+# ---------- Ruff: formatting + lint (PEP 8, imports, bugs, security, Google docstrings) ----------
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "S", "D", "N", "SIM", "RUF", "PL"]
+# Typographic quotes and dashes are deliberate: they are text shown in the dashboard.
+allowed-confusables = ["’", "‘", "“", "”", "–", "›", "…"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency injection relies on calls in argument defaults (Depends/Query).
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: plain asserts, short helpers without full docstrings and magic numbers are the pytest norm.
+# S608: the fake rows contain SQL text as data; nothing is ever sent to a database.
+"tests/**" = ["S101", "D", "PLR2004", "S608"]
+
+# ---------- Pylint ----------
+[tool.pylint.main]
+source-roots = ["src"]
+ignore-paths = ["tests/"]
+
+[tool.pylint.format]
+max-line-length = 120
+
+[tool.pylint."messages control"]
+# Pydantic models and FastAPI routers are deliberately small classes/modules.
+disable = ["too-few-public-methods"]
+
+# ---------- Tests and scanners ----------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.bandit]
+exclude_dirs = ["tests", ".venv"]
+
+[tool.vulture]
+paths = ["src", "vulture_allowlist.py"]
+min_confidence = 80

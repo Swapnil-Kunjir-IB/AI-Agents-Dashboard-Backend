@@ -1,0 +1,7 @@
+{
+  "_comment": "Assistants offered in the Assistant filter. available=false shows the option as coming later.",
+  "assistants": [
+    { "value": "Cristal", "label": "Cristal", "available": true },
+    { "value": "EWI", "label": "EWI", "available": false }
+  ]
+}

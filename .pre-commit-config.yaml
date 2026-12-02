@@ -1,0 +1,39 @@
+# Runs before every commit: `uv run pre-commit install` once after cloning.
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-added-large-files
+      - id: detect-private-key
+  - repo: local
+    hooks:
+      # Local hooks use the project's own environment, so tool versions and settings match pyproject.toml / uv.lock
+      # (a separately pinned ruff hook reported different findings than `uv run ruff`).
+      - id: ruff
+        name: ruff
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff-format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: pylint
+        name: pylint
+        entry: uv run pylint
+        language: system
+        types: [python]
+        # vulture_allowlist.py is vulture's list of names used only by frameworks; it isn't runnable code.
+        exclude: ^(tests/|vulture_allowlist\.py$)
+      - id: bandit
+        name: bandit
+        entry: uv run bandit -c pyproject.toml -q
+        language: system
+        types: [python]
+        exclude: ^tests/
